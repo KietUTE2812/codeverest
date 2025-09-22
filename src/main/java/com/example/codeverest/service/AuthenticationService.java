@@ -83,7 +83,7 @@ public class AuthenticationService {
         JWSHeader header = new JWSHeader(JWSAlgorithm.HS512);
         JWTClaimsSet jwtClaimsSet = new JWTClaimsSet.Builder()
                 .subject(user.getUsername())
-                .issuer("jobspire.io.vn")
+                .issuer("codeverest.io.vn")
                 .claim("userId", user.getId())
                 .claim("scope", buildScope(user))
                 .issueTime(new Date())

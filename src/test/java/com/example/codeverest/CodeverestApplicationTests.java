@@ -1,10 +1,10 @@
-package com.example.jobspire;
+package com.example.codeverest;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class JobspireApplicationTests {
+class CodeverestApplicationTests {
 
 	@Test
 	void contextLoads() {
