@@ -16,7 +16,11 @@ public enum ErrorCode {
     ROLE_NOT_FOUND(2001, "Role not found", HttpStatus.NOT_FOUND),
     ROLE_EXISTED(2002, "Role existed", HttpStatus.BAD_REQUEST),
     PERMISSION_NOT_FOUND(3001, "Permission not found", HttpStatus.NOT_FOUND),
-    PERMISSION_EXISTED(3002, "Permission existed", HttpStatus.BAD_REQUEST);
+    PERMISSION_EXISTED(3002, "Permission existed", HttpStatus.BAD_REQUEST),
+    USERNAME_ALREADY_EXISTS(4001, "Username already exists", HttpStatus.BAD_REQUEST),
+    EMAIL_ALREADY_EXISTS(4002, "Email already exists", HttpStatus.BAD_REQUEST),
+    REFRESH_TOKEN_INVALID(5001, "Refresh token is invalid or expired", HttpStatus.UNAUTHORIZED)
+    ;
     private int code;
     private String message;
     private HttpStatus statusCode;

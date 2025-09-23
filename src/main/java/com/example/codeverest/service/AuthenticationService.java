@@ -16,6 +16,7 @@ import com.example.codeverest.entity.User;
 import com.example.codeverest.enums.ErrorCode;
 import com.example.codeverest.exception.AppException;
 import com.example.codeverest.repository.InvalidatedTokenRepository;
+import com.example.codeverest.repository.RefreshTokenRepository;
 import com.example.codeverest.repository.UserRepository;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -36,6 +37,8 @@ import java.util.StringJoiner;
 import java.util.UUID;
 import org.springframework.util.CollectionUtils;
 import com.nimbusds.jose.Payload;
+import com.example.codeverest.dto.request.RegisterRequest;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.text.ParseException;
 
@@ -59,10 +62,10 @@ public class AuthenticationService {
     Long REFRESHABLE_DURATION;
 
     InvalidatedTokenRepository invalidatedTokenRepository;
-
     UserRepository userRepository;
+    RefreshTokenRepository refreshTokenRepository;
 
-    public AuthenticationResponse authenticate(AuthenticationRequest request) {
+    public AuthenticationResponse authenticate(AuthenticationRequest request, HttpServletRequest httpServletRequest) { // Xác thực người dùng (Đăng nhập)
         User user = userRepository
                 .findByUsername(request.getUsername())
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
@@ -72,14 +75,84 @@ public class AuthenticationService {
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);
         }
         // Generate token logic should be here (e.g., JWT)
-        String token = generateToken(user);
+        String token = generateToken(user, false);
+        String refreshToken = generateToken(user, true);
+        log.info("Generated refresh token: {}", refreshToken);
+        saveRefreshToken(refreshToken, user, false, httpServletRequest.getHeader("User-Agent"), getClientIp(httpServletRequest));
         return AuthenticationResponse.builder()
                 .token(token)
+                .refreshToken(refreshToken)
                 .authenticated(true)
                 .build();
     }
 
-    private String generateToken(User user) {
+    public AuthenticationResponse register(RegisterRequest request) {
+        if (userRepository.existsByUsername(request.getUsername())) {
+            throw new AppException(ErrorCode.USERNAME_ALREADY_EXISTS);
+        }
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new AppException(ErrorCode.EMAIL_ALREADY_EXISTS);
+        }
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        User newUser = User.builder()
+                .username(request.getUsername())
+                .fullName(request.getFullName())
+                .email(request.getEmail())
+                .password(passwordEncoder.encode(request.getPassword()))
+                .build();
+        userRepository.save(newUser);
+        String token = generateToken(newUser, false);
+        String refreshToken = generateToken(newUser, true);
+        saveRefreshToken(refreshToken, newUser, false, "N/A", "N/A");
+        return AuthenticationResponse.builder()
+                .token(token)
+                .refreshToken(refreshToken)
+                .authenticated(true)
+                .build();
+    }
+
+    public boolean logout(String refreshToken) throws ParseException, JOSEException {
+        if (refreshToken != null && !refreshToken.isEmpty()) {
+            var storedRefreshToken = refreshTokenRepository.findByToken(refreshToken);
+            storedRefreshToken.ifPresent(rt -> {
+                rt.setIsRevoked(true);
+                refreshTokenRepository.save(rt);
+            });
+        }
+        return true;
+    }
+
+    public AuthenticationResponse refreshToken(String refreshToken, HttpServletRequest httpServletRequest) throws ParseException, JOSEException {
+        // Verify the refresh token (UUID)
+        var storedRefreshToken = refreshTokenRepository.findByToken(refreshToken);
+        if (storedRefreshToken.isEmpty() || storedRefreshToken.get().getIsRevoked() || storedRefreshToken.get().getExpirationDate().isBefore(Instant.now())) {
+            throw new AppException(ErrorCode.REFRESH_TOKEN_INVALID);
+        }
+        User user = storedRefreshToken.get().getUser();
+
+        // Revoke the old refresh token
+        storedRefreshToken.get().setIsRevoked(true);
+        refreshTokenRepository.save(storedRefreshToken.get());
+
+        // Generate new tokens
+        String newToken = generateToken(user, false);
+        String newRefreshToken = generateToken(user, true);
+        saveRefreshToken(newRefreshToken, user, false, httpServletRequest.getHeader("User-Agent"), getClientIp(httpServletRequest));
+        
+        return AuthenticationResponse.builder()
+                .token(newToken)
+                .refreshToken(newRefreshToken)
+                .authenticated(true)
+                .build();
+    }
+
+    private String generateToken(User user, boolean isRefresh) {
+
+        if (isRefresh) {
+            UUID refreshTokenId = UUID.randomUUID();
+            return refreshTokenId.toString();
+        }
+
         JWSHeader header = new JWSHeader(JWSAlgorithm.HS512);
         JWTClaimsSet jwtClaimsSet = new JWTClaimsSet.Builder()
                 .subject(user.getUsername())
@@ -100,7 +173,7 @@ public class AuthenticationService {
             throw new RuntimeException(e);
         }
     }
-
+    
     private SignedJWT verifyToken(String token, boolean isRefresh) throws ParseException, JOSEException {
         SignedJWT signedJWT = SignedJWT.parse(token);
         JWSVerifier verifier = new MACVerifier(secretkey);
@@ -123,8 +196,38 @@ public class AuthenticationService {
         return signedJWT;
     }
 
+    private void saveRefreshToken(String token, User user, Boolean isRevoked, String userAgent, String ipAddress) {
+        refreshTokenRepository.save(
+                com.example.codeverest.entity.RefreshToken.builder()
+                        .token(token)
+                        .user(user)
+                        .expirationDate(Instant.now().plus(REFRESHABLE_DURATION, ChronoUnit.MILLIS))
+                        .isRevoked(isRevoked)
+                        .userAgent(userAgent)
+                        .createdByIp(ipAddress)
+                        .build());
+    }
+
+    private String getClientIp(HttpServletRequest request) {
+        String xfHeader = request.getHeader("X-Forwarded-For");
+        if (xfHeader == null) {
+            return request.getRemoteAddr();
+        }
+        return xfHeader.split(",")[0];
+    }
+
     public IntrospectResponse introspect(IntrospectRequest request) throws JOSEException, ParseException {
         var token = request.getToken();
+
+        // // Check token validity
+        // var isLoggedOut = invalidatedTokenRepository.existsById(
+        //         SignedJWT.parse(token).getJWTClaimsSet().getJWTID());
+
+        // if (isLoggedOut) {
+        //     return IntrospectResponse.builder().valid(false).build();
+        // }
+
+         // Verify token signature and expiration
         try {
             verifyToken(token, false);
         } catch (AppException e) {

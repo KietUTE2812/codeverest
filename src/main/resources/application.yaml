@@ -35,8 +35,15 @@ server:
 
 jwt:
   secretkey: ${JWT_SECRET:your_jwt_secret_key}
-  valid-duration: 3600000 # 1 hour in milliseconds
+  valid-duration: 300000 # 5 minutes in milliseconds
   refreshable-duration: 604800000 # 7 days in milliseconds
 
 front-end:
   url: ${FRONTEND_URL:http://localhost:5173}
+
+app:
+  environment: ${APP_ENV:development}
+  default-admin:
+    username: ${APP_DEFAULT_ADMIN_USERNAME:admin}
+    email: ${APP_DEFAULT_ADMIN_EMAIL:admin@example.com}
+    password: ${APP_DEFAULT_ADMIN_PASSWORD:admin123}
