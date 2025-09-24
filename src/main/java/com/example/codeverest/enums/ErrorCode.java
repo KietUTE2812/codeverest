@@ -19,7 +19,15 @@ public enum ErrorCode {
     PERMISSION_EXISTED(3002, "Permission existed", HttpStatus.BAD_REQUEST),
     USERNAME_ALREADY_EXISTS(4001, "Username already exists", HttpStatus.BAD_REQUEST),
     EMAIL_ALREADY_EXISTS(4002, "Email already exists", HttpStatus.BAD_REQUEST),
-    REFRESH_TOKEN_INVALID(5001, "Refresh token is invalid or expired", HttpStatus.UNAUTHORIZED)
+    REFRESH_TOKEN_INVALID(5001, "Refresh token is invalid or expired", HttpStatus.UNAUTHORIZED),
+    EMAIL_SENDING_FAILED(6001, "Failed to send email", HttpStatus.INTERNAL_SERVER_ERROR),
+    VERIFICATION_CODE_INVALID(7001, "Verification code is invalid or expired", HttpStatus.BAD_REQUEST),
+    ACCOUNT_NOT_VERIFIED(7002, "Account is not verified", HttpStatus.FORBIDDEN),
+    VERIFICATION_TOKEN_INVALID(7003, "Verification token is invalid", HttpStatus.BAD_REQUEST),
+    VERIFICATION_TOKEN_EXPIRED(7004, "Verification token has expired", HttpStatus.BAD_REQUEST),
+    ACCOUNT_ALREADY_VERIFIED(7005, "Account is already verified", HttpStatus.BAD_REQUEST),
+    RESET_PASSWORD_TOKEN_INVALID(8001, "Reset password token is invalid", HttpStatus.BAD_REQUEST),
+    RESET_PASSWORD_TOKEN_EXPIRED(8002, "Reset password token has expired", HttpStatus.BAD_REQUEST)
     ;
     private int code;
     private String message;
