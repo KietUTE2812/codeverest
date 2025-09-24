@@ -6,24 +6,33 @@ import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 
+import java.io.IOException;
 import java.text.ParseException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.example.codeverest.dto.ApiResponse;
 import com.example.codeverest.dto.request.AuthenticationRequest;
+import com.example.codeverest.dto.request.ForgotPasswordRequest;
+import com.example.codeverest.dto.request.GoogleLoginRequest;
 import com.example.codeverest.dto.request.IntrospectRequest;
 import com.example.codeverest.dto.response.AuthenticationResponse;
 import com.example.codeverest.dto.response.IntrospectResponse;
+import com.example.codeverest.dto.response.UserResponse;
 import com.example.codeverest.service.AuthenticationService;
 import com.example.codeverest.util.CookieUtil;
 import com.nimbusds.jose.JOSEException;
 
+import jakarta.mail.MessagingException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.http.ResponseEntity;
 import com.example.codeverest.dto.request.RegisterRequest;
+import com.example.codeverest.dto.request.ResendVerifyRequest;
+import com.example.codeverest.dto.request.ResetPasswordRequest;
+import com.example.codeverest.dto.request.VerificationRequest;
+import com.example.codeverest.service.GoogleAuthenticationService;
 
 @RestController
 @RequestMapping("/auth")
@@ -31,6 +40,7 @@ import com.example.codeverest.dto.request.RegisterRequest;
 @FieldDefaults(level = lombok.AccessLevel.PRIVATE, makeFinal = true)
 public class AuthenticationController {
     AuthenticationService authenticationService;
+    GoogleAuthenticationService googleAuthenticationService;
 
     CookieUtil cookieUtil;
 
@@ -73,11 +83,12 @@ public class AuthenticationController {
     }
 
     @PostMapping("/register")
-    public ApiResponse<AuthenticationResponse> register(@RequestBody RegisterRequest request) {
+    public ApiResponse<UserResponse> register(@RequestBody RegisterRequest request) throws JOSEException, ParseException, Exception {
         var response = authenticationService.register(request);
-        return ApiResponse.<AuthenticationResponse>builder()
+        return ApiResponse.<UserResponse>builder()
                 .data(response)
                 .success(true)
+                .message("User registered successfully. Please check your email for verification code.")
                 .build();
     }
 
@@ -97,6 +108,62 @@ public class AuthenticationController {
                         .success(true)
                         .build());
     }
+
+    @PostMapping("/verify-email")
+    public ApiResponse<Boolean> verifyEmail(@RequestBody VerificationRequest request) {
+        var response = authenticationService.verifyEmail(request.getVerificationCode());
+        return ApiResponse.<Boolean>builder()
+                .data(response)
+                .success(true)
+                .message("Email verified successfully.")
+                .build();
+    }
+
+    @PostMapping("/resend-verification-code")
+    public ApiResponse<Boolean> resendVerificationCode(@RequestBody ResendVerifyRequest request) 
+    throws ParseException, JOSEException, IOException, MessagingException {
+        var response = authenticationService.resendVerificationCode(request.getEmail());
+        return ApiResponse.<Boolean>builder()
+                .data(response)
+                .success(true)
+                .message("Verification code resent successfully.")
+                .build();
+    }
     
+    @PostMapping("/forgot-password")
+    public ApiResponse<Boolean> forgotPassword(@RequestBody ForgotPasswordRequest request) {
+        var response = authenticationService.forgotPassword(request.getEmail());
+        return ApiResponse.<Boolean>builder()
+                .data(response)
+                .success(true)
+                .message("If the email is registered, a password reset link has been sent.")
+                .build();
+    }
+
+    @PostMapping("/reset-password")
+    public ApiResponse<Boolean> resetPassword(@RequestBody ResetPasswordRequest request) {
+        var response = authenticationService.resetPassword(request.getToken(), request.getNewPassword());
+        return ApiResponse.<Boolean>builder()
+                .data(response)
+                .success(true)
+                .message("Password reset successfully.")
+                .build();
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<ApiResponse<AuthenticationResponse>> googleLogin(@RequestBody GoogleLoginRequest bodyRequest, HttpServletRequest httpServletRequest) throws Exception {
+        var response = googleAuthenticationService.verifyAndProcessGoogleIdToken(bodyRequest.getIdToken());
+        var cookie = cookieUtil.createRefreshTokenCookie(response.getRefreshToken());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, cookie.toString())
+                .body(ApiResponse.<AuthenticationResponse>builder()
+                        .data(AuthenticationResponse.builder()
+                                .token(response.getToken())
+                                .authenticated(true)
+                                .build())
+                        .success(true)
+                        .build());
+    }
+        
 
 }

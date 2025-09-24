@@ -27,11 +27,7 @@ import java.util.List;
 public class SecurityConfig {
     // Security configuration details would go here (e.g., authentication manager, password encoder, security filter chain, etc.)
     private static final String[] AUTH_WHITELIST = { // endpoints that do not require authentication
-        "/users",
-        "/auth/login",
-        "/auth/introspect",
-        "/auth/logout",
-        "/auth/refresh"
+        "/auth/**",
     };
 
     @Value("${FRONTEND_URL}")

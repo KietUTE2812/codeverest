@@ -58,9 +58,10 @@ public class AppInitConfig {
                 .orElseGet(() -> roleRepository.save(Role.builder().name("ADMIN").build()));
 
         Set<Permission> adminPermissions = Set.of(
-                Permission.builder().name("USER_MANAGE").build(),
-                Permission.builder().name("ROLE_MANAGE").build(),
-                Permission.builder().name("PERMISSION_MANAGE").build()
+                Permission.builder().name("USER_MANAGE").description("Use user management features").build(),
+                Permission.builder().name("COURSE_MANAGE").description("Use course management features").build(),
+                Permission.builder().name("PAYMENT_MANAGE").description("Use payment management features").build()
+                // Thêm các quyền khác nếu cần
         );
         permissionRepository.saveAll(adminPermissions);
 
@@ -72,6 +73,8 @@ public class AppInitConfig {
                 .email(defaultAdminEmail)
                 .password(passwordEncoder.encode(defaultAdminPassword))
                 .roles(List.of(adminRole))
+                .isVerified(true)
+                .fullName("Codeverest")
                 .build();
 
         userRepository.save(adminUser);

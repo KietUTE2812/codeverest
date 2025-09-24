@@ -7,17 +7,21 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-
 import com.example.codeverest.dto.request.AuthenticationRequest;
 import com.example.codeverest.dto.request.IntrospectRequest;
 import com.example.codeverest.dto.response.AuthenticationResponse;
 import com.example.codeverest.dto.response.IntrospectResponse;
+import com.example.codeverest.dto.response.UserResponse;
+import com.example.codeverest.entity.ForgotPasswordToken;
 import com.example.codeverest.entity.User;
+import com.example.codeverest.entity.VerificationToken;
 import com.example.codeverest.enums.ErrorCode;
 import com.example.codeverest.exception.AppException;
+import com.example.codeverest.repository.ForgotPasswordTokenRepository;
 import com.example.codeverest.repository.InvalidatedTokenRepository;
 import com.example.codeverest.repository.RefreshTokenRepository;
 import com.example.codeverest.repository.UserRepository;
+import com.example.codeverest.util.EmailUtil;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -36,11 +40,22 @@ import java.util.Date;
 import java.util.StringJoiner;
 import java.util.UUID;
 import org.springframework.util.CollectionUtils;
+import org.springframework.util.FileCopyUtils;
+
 import com.nimbusds.jose.Payload;
 import com.example.codeverest.dto.request.RegisterRequest;
-import jakarta.servlet.http.HttpServletRequest;
 
+import jakarta.mail.MessagingException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.transaction.Transactional;
+
+import com.example.codeverest.repository.VerificationTokenRepository;
+
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
+import java.io.Reader;
 
 @Slf4j
 @Service
@@ -61,14 +76,25 @@ public class AuthenticationService {
     @Value("${jwt.refreshable-duration}")
     Long REFRESHABLE_DURATION;
 
+    @NonFinal
+    @Value("${front-end.url}")
+    String FRONT_END_URL;
+
     InvalidatedTokenRepository invalidatedTokenRepository;
     UserRepository userRepository;
     RefreshTokenRepository refreshTokenRepository;
+    EmailService emailService;
+    VerificationTokenRepository verificationTokenRepository;
+    EmailUtil emailUtil;
+    ForgotPasswordTokenRepository forgotPasswordTokenRepository;
 
     public AuthenticationResponse authenticate(AuthenticationRequest request, HttpServletRequest httpServletRequest) { // Xác thực người dùng (Đăng nhập)
         User user = userRepository
                 .findByUsername(request.getUsername())
                 .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (!user.isVerified()) {
+            throw new AppException(ErrorCode.ACCOUNT_NOT_VERIFIED);
+        }
         // Password verification logic should be here (e.g., using BCrypt)
         PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
@@ -77,7 +103,6 @@ public class AuthenticationService {
         // Generate token logic should be here (e.g., JWT)
         String token = generateToken(user, false);
         String refreshToken = generateToken(user, true);
-        log.info("Generated refresh token: {}", refreshToken);
         saveRefreshToken(refreshToken, user, false, httpServletRequest.getHeader("User-Agent"), getClientIp(httpServletRequest));
         return AuthenticationResponse.builder()
                 .token(token)
@@ -86,13 +111,16 @@ public class AuthenticationService {
                 .build();
     }
 
-    public AuthenticationResponse register(RegisterRequest request) {
+    public UserResponse register(RegisterRequest request) throws IOException, JOSEException, MessagingException {
+        // 1. Kiểm tra tính hợp lệ của dữ liệu (username, email)
         if (userRepository.existsByUsername(request.getUsername())) {
             throw new AppException(ErrorCode.USERNAME_ALREADY_EXISTS);
         }
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new AppException(ErrorCode.EMAIL_ALREADY_EXISTS);
         }
+
+        // 2. Tạo người dùng mới và lưu vào cơ sở dữ liệu
         PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
         User newUser = User.builder()
                 .username(request.getUsername())
@@ -101,14 +129,71 @@ public class AuthenticationService {
                 .password(passwordEncoder.encode(request.getPassword()))
                 .build();
         userRepository.save(newUser);
-        String token = generateToken(newUser, false);
-        String refreshToken = generateToken(newUser, true);
-        saveRefreshToken(refreshToken, newUser, false, "N/A", "N/A");
-        return AuthenticationResponse.builder()
-                .token(token)
-                .refreshToken(refreshToken)
-                .authenticated(true)
+        // String token = generateToken(newUser, false);
+        // String refreshToken = generateToken(newUser, true);
+        // saveRefreshToken(refreshToken, newUser, false, "N/A", "N/A");
+
+        // 3. Tạo token và gửi mail xác thực
+        String veryficationToken = emailUtil.generateRandomCode();
+        // Lưu token xác thực vào cơ sở dữ liệu (cần tạo entity và repository cho VerificationToken)
+        VerificationToken verificationToken = new VerificationToken();
+        verificationToken.setToken(veryficationToken);
+        verificationToken.setUser(newUser);
+        verificationToken.setExpiryDate(Instant.now().plus(10, ChronoUnit.MINUTES)); // Token hết hạn sau 10 phút
+        verificationTokenRepository.save(verificationToken);
+        // Gửi email xác thực
+        String subject = "[Codeverest] Xác thực tài khoản của bạn";
+        String htmlBody = readHtmlTemplate("emails/verification-email.html")
+                .replace("{verification_code}", veryficationToken);
+        emailService.sendAttachmentEmail(newUser.getEmail(), subject, htmlBody);
+
+        return UserResponse.builder()
+                .id(newUser.getId())
+                .username(newUser.getUsername())
+                .fullName(newUser.getFullName())
+                .email(newUser.getEmail())
+                .isVerified(false)
                 .build();
+    }
+
+    public boolean verifyEmail(String verificationCode) {
+        log.info("Verifying email with code: {}", verificationCode);
+        VerificationToken verificationToken = verificationTokenRepository.findByToken(verificationCode)
+                .orElseThrow(() -> new AppException(ErrorCode.VERIFICATION_TOKEN_INVALID));
+        if (verificationToken.getExpiryDate().isBefore(Instant.now())) {
+            throw new AppException(ErrorCode.VERIFICATION_TOKEN_EXPIRED);
+        }
+        User user = verificationToken.getUser();
+        user.setVerified(true);
+        userRepository.save(user);
+        verificationTokenRepository.delete(verificationToken); // Xoá token sau khi xác thực thành công
+        return true;
+    }
+
+    @Transactional
+    public boolean resendVerificationCode(String email) throws IOException, MessagingException {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        if (user.isVerified()) {
+            throw new AppException(ErrorCode.ACCOUNT_ALREADY_VERIFIED);
+        }
+
+        // Xoá các token xác thực cũ (nếu có)
+        verificationTokenRepository.deleteByUser(user);
+
+        // Tạo và lưu token xác thực mới
+        String newVerificationToken = emailUtil.generateRandomCode();
+        VerificationToken verificationToken = new VerificationToken();
+        verificationToken.setToken(newVerificationToken);
+        verificationToken.setUser(user);
+        verificationToken.setExpiryDate(Instant.now().plus(10, ChronoUnit.MINUTES)); // Token hết hạn sau 10 phút
+        verificationTokenRepository.save(verificationToken);
+        // Gửi email xác thực mới
+        String subject = "[Codeverest] Mã xác thực tài khoản của bạn";
+        String htmlBody = readHtmlTemplate("verification-email.html")
+                .replace("{verification_code}", newVerificationToken);
+        emailService.sendAttachmentEmail(user.getEmail(), subject, htmlBody);
+        return true;
     }
 
     public boolean logout(String refreshToken) throws ParseException, JOSEException {
@@ -146,7 +231,7 @@ public class AuthenticationService {
                 .build();
     }
 
-    private String generateToken(User user, boolean isRefresh) {
+    public String generateToken(User user, boolean isRefresh) {
 
         if (isRefresh) {
             UUID refreshTokenId = UUID.randomUUID();
@@ -174,6 +259,48 @@ public class AuthenticationService {
         }
     }
     
+    public Boolean forgotPassword(String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new AppException(ErrorCode.USER_NOT_FOUND));
+        // Tạo mã đặt lại mật khẩu
+        String resetToken = emailUtil.generateRandomCode();
+        // Lưu mã đặt lại mật khẩu vào cơ sở dữ liệu
+        ForgotPasswordToken forgotPasswordToken = new ForgotPasswordToken();
+        forgotPasswordToken.setToken(resetToken);
+        forgotPasswordToken.setUser(user);
+        forgotPasswordToken.setExpiryDate(Instant.now().plus(10, ChronoUnit.MINUTES));
+        forgotPasswordTokenRepository.save(forgotPasswordToken);
+
+        String subject = "[Codeverest] Đặt lại mật khẩu của bạn";
+        String htmlBody;
+        try {
+            htmlBody = readHtmlTemplate("passwords/forgot-password-email.html")
+                    .replace("{user_name}", user.getFullName())
+                    .replace("{reset_link}", FRONT_END_URL + "/reset-password?token=" + resetToken);
+            emailService.sendAttachmentEmail(user.getEmail(), subject, htmlBody);
+        } catch (IOException | MessagingException e) {
+            log.error("Failed to send forgot password email: ", e);
+            throw new AppException(ErrorCode.EMAIL_SENDING_FAILED);
+        }
+        return true;
+    }
+
+    @Transactional
+    public Boolean resetPassword(String token, String newPassword) {
+        ForgotPasswordToken forgotPasswordToken = forgotPasswordTokenRepository.findByToken(token)
+                .orElseThrow(() -> new AppException(ErrorCode.RESET_PASSWORD_TOKEN_INVALID));
+        if (forgotPasswordToken.getExpiryDate().isBefore(Instant.now())) {
+            throw new AppException(ErrorCode.RESET_PASSWORD_TOKEN_EXPIRED);
+        }
+        User user = forgotPasswordToken.getUser();
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        // Xoá token sau khi đặt lại mật khẩu thành công
+        forgotPasswordTokenRepository.delete(forgotPasswordToken);
+        return true;
+    }
+
     private SignedJWT verifyToken(String token, boolean isRefresh) throws ParseException, JOSEException {
         SignedJWT signedJWT = SignedJWT.parse(token);
         JWSVerifier verifier = new MACVerifier(secretkey);
@@ -196,7 +323,7 @@ public class AuthenticationService {
         return signedJWT;
     }
 
-    private void saveRefreshToken(String token, User user, Boolean isRevoked, String userAgent, String ipAddress) {
+    public void saveRefreshToken(String token, User user, Boolean isRevoked, String userAgent, String ipAddress) {
         refreshTokenRepository.save(
                 com.example.codeverest.entity.RefreshToken.builder()
                         .token(token)
@@ -214,6 +341,13 @@ public class AuthenticationService {
             return request.getRemoteAddr();
         }
         return xfHeader.split(",")[0];
+    }
+
+    private String readHtmlTemplate(String templateName) throws IOException {
+        var resource = new org.springframework.core.io.ClassPathResource("templates/" + templateName);
+        try (Reader reader = new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8)) {
+            return FileCopyUtils.copyToString(reader);
+        }
     }
 
     public IntrospectResponse introspect(IntrospectRequest request) throws JOSEException, ParseException {
