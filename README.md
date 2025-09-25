@@ -5,7 +5,7 @@ Codeverest là dự án phát triển nhằm hỗ trợ việc học lập trìn
 
 ## Các chức năng đã hoàn thành ❎✅🔄️
 
-- Đăng nhập/Đăng ký tài khoản (Auth) 🔄️
+- Đăng nhập/Đăng ký tài khoản (Auth) ✅
 - Quản lý thông tin học viên (User) 🔄️
 - Tìm kiếm và lọc Khóa học theo yêu cầu (Course) ❎
 - Quản lý Khóa học (Course) ❎
@@ -21,19 +21,6 @@ Codeverest là dự án phát triển nhằm hỗ trợ việc học lập trìn
 - Database: Postgresql
 
 ## Hướng dẫn cài đặt
-
-1. Clone repository:
-    ```bash
-    git clone <repository-url>
-    ```
-2. Cài đặt dependencies:
-    ```bash
-    npm install
-    ```
-3. Khởi động ứng dụng:
-    ```bash
-    npm start
-    ```
 
 ## Đóng góp
 
